@@ -26,16 +26,33 @@ configure_file("${JNI_DIR}/dfroot_config.h.in"  "${DF_GEN_DIR}/dfroot_config.h" 
 configure_file("${JNI_DIR}/dfroot_paths.inc.in" "${DF_GEN_DIR}/dfroot_paths.inc" @ONLY)
 message(STATUS "dfroot: manager package = ${DF_MANAGER_PACKAGE}")
 
-set(CMAKE_ASM_FLAGS "${CMAKE_ASM_FLAGS} -I${JNI_DIR} -I${DF_GEN_DIR}")
+# .include and .incbin are assembler directives, not preprocessor ones: the
+# driver's -I never reaches them, so the assembler needs its own search path.
+set(DF_ASM_INCLUDE "-Wa,-I${JNI_DIR} -Wa,-I${DF_GEN_DIR}")
+
+set(CMAKE_ASM_FLAGS "${CMAKE_ASM_FLAGS} -I${JNI_DIR} -I${DF_GEN_DIR} ${DF_ASM_INCLUDE}")
 # The manager's shared flags force -std=c2x for its own C sources. exp.c carries
 # two file-scope asm(".incbin ...") statements - a GNU extension - and under C23
 # clang treats the bare `asm` keyword as an identifier, so those two blobs fail
 # to assemble with "expected parameter declarator". Appending gnu11 here wins
 # over the inherited flag because it comes later on the command line, and it
 # keeps exp.c byte-identical to DirtyFrag 1.15.
-set(CMAKE_C_FLAGS   "${CMAKE_C_FLAGS} ${C_FLAGS} -I${JNI_DIR} -I${DF_GEN_DIR} -Wall -Wextra -fno-stack-protector -fomit-frame-pointer -std=gnu11")
+set(CMAKE_C_FLAGS   "${CMAKE_C_FLAGS} -I${JNI_DIR} -I${DF_GEN_DIR} ${DF_ASM_INCLUDE} -fno-stack-protector -fomit-frame-pointer -std=gnu11")
 
 set(SPLICEHELPER "${JNI_DIR}/splicehelper")
+
+# Ninja runs from the ABI build directory, which is where a relative .incbin path
+# is resolved. Symlink the payload next to it instead of rewriting exp.c.
+foreach(link_name ko splicehelper)
+    if(NOT EXISTS "${CMAKE_BINARY_DIR}/${link_name}")
+        # cmake -E create_symlink does not require the target to exist yet, which
+        # matters for splicehelper: it is produced by the build, not checked in.
+        execute_process(
+            COMMAND "${CMAKE_COMMAND}" -E create_symlink
+                    "${JNI_DIR}/${link_name}" "${CMAKE_BINARY_DIR}/${link_name}"
+            OUTPUT_QUIET ERROR_QUIET)
+    endif()
+endforeach()
 add_custom_command(
     OUTPUT "${SPLICEHELPER}"
     COMMAND "${CMAKE_C_COMPILER}"
@@ -66,7 +83,7 @@ set(KO_FILES
 # executable (app data dir is not).
 add_executable(dfroot exp.c libcxx.S elf_parser.c)
 add_dependencies(dfroot splicehelper_bin)
-target_compile_options(dfroot PRIVATE -std=gnu11)
+set_source_files_properties(exp.c elf_parser.c PROPERTIES COMPILE_OPTIONS "-std=gnu11")
 set_target_properties(dfroot PROPERTIES
     PREFIX "lib"
     SUFFIX ".so"
@@ -79,7 +96,7 @@ target_link_libraries(dfroot log)
 target_link_options(dfroot PRIVATE -Wl,-z,max-page-size=16384)
 
 add_executable(bootstrap bootstrap.c)
-target_compile_options(bootstrap PRIVATE -std=gnu11)
+set_source_files_properties(bootstrap.c PROPERTIES COMPILE_OPTIONS "-std=gnu11")
 set_target_properties(bootstrap PROPERTIES
     PREFIX "lib"
     SUFFIX ".so"

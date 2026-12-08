@@ -19,3 +19,4 @@ __pycache__
 /manager/key.jks
 /manager/*.jks
 /manager/key.jks.b64
+/manager/app/src/main/jni/splicehelper

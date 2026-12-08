@@ -191,10 +191,14 @@ def check_cmake() -> None:
     cflags = [l for l in text.splitlines() if l.startswith("set(CMAKE_C_FLAGS")]
     if not cflags or "-std=gnu11" not in cflags[0]:
         bad("jni/CMakeLists.txt does not force -std=gnu11; exp.c's asm blocks will not assemble under c2x")
-    elif text.count("target_compile_options") < 2:
-        bad("the target-level -std=gnu11 override is missing; CMAKE_C_FLAGS alone may be reordered by AGP")
+    elif text.count("set_source_files_properties") < 2:
+        bad("the source-level -std=gnu11 override is missing; CMAKE_C_FLAGS alone may be reordered by AGP")
+    elif "create_symlink" not in text:
+        # Build 23: ninja runs from the ABI build dir, and a relative .incbin is
+        # opened against that directory, not against jni/.
+        bad("ko/ is not linked into the ninja working directory; exp.c's .incbin paths will not resolve")
     else:
-        ok("exp.c is compiled as gnu11, overriding the inherited -std=c2x")
+        ok("exp.c assembles as gnu11 and ko/ resolves from the ninja working directory")
 
     # Every prebuilt module has to reach the binary; a short list is a link that
     # succeeds while the payload loads at runtime with a missing incbin.
