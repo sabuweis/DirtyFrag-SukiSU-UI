@@ -41,17 +41,23 @@ set(CMAKE_C_FLAGS   "${CMAKE_C_FLAGS} -I${JNI_DIR} -I${DF_GEN_DIR} ${DF_ASM_INCL
 
 set(SPLICEHELPER "${JNI_DIR}/splicehelper")
 
-# Ninja runs from the ABI build directory, which is where a relative .incbin path
-# is resolved. Symlink the payload next to it instead of rewriting exp.c.
-foreach(link_name ko splicehelper)
-    if(NOT EXISTS "${CMAKE_BINARY_DIR}/${link_name}")
-        # cmake -E create_symlink does not require the target to exist yet, which
-        # matters for splicehelper: it is produced by the build, not checked in.
-        execute_process(
-            COMMAND "${CMAKE_COMMAND}" -E create_symlink
-                    "${JNI_DIR}/${link_name}" "${CMAKE_BINARY_DIR}/${link_name}"
-            OUTPUT_QUIET ERROR_QUIET)
-    endif()
+# Ninja resolves a relative .incbin against the directory it was started in, and
+# that is not jni/. Symlink the payload next to every plausible working directory
+# instead of rewriting exp.c: the ABI build dir, and this file's own binary dir
+# one level down (add_subdirectory gives the object compile a cwd there).
+set(DF_STAGE_DIRS "${CMAKE_BINARY_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
+list(REMOVE_DUPLICATES DF_STAGE_DIRS)
+foreach(stage_dir IN LISTS DF_STAGE_DIRS)
+    foreach(link_name ko splicehelper)
+        if(NOT EXISTS "${stage_dir}/${link_name}")
+            # create_symlink does not require the target to exist yet, which
+            # matters for splicehelper: the build produces it, nothing checks it in.
+            execute_process(
+                COMMAND "${CMAKE_COMMAND}" -E create_symlink
+                        "${JNI_DIR}/${link_name}" "${stage_dir}/${link_name}"
+                OUTPUT_QUIET ERROR_QUIET)
+        endif()
+    endforeach()
 endforeach()
 add_custom_command(
     OUTPUT "${SPLICEHELPER}"
