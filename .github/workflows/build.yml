@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       manager_package:
-        description: 'applicationId to build for (blank = com.li.CoreSU)'
+        description: 'applicationId to build for (blank = com.lipeile.DfkiSU)'
         required: false
         default: ''
 

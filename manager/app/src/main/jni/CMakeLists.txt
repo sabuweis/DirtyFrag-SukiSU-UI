@@ -15,7 +15,7 @@ set(JNI_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 # .incbin list and the exploit ordering stay exactly as shipped.
 # ---------------------------------------------------------------------------
 if(NOT DEFINED DF_MANAGER_PACKAGE OR DF_MANAGER_PACKAGE STREQUAL "")
-    set(DF_MANAGER_PACKAGE "com.li.CoreSU")
+    set(DF_MANAGER_PACKAGE "com.lipeile.DfkiSU")
 endif()
 set(DF_APP_DATA_DIR "/data/user_de/0/${DF_MANAGER_PACKAGE}")
 set(DF_BOOTSTRAP_PATH "${DF_APP_DATA_DIR}/bootstrap")
