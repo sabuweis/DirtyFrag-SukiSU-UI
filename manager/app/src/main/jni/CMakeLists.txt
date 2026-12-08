@@ -27,7 +27,13 @@ configure_file("${JNI_DIR}/dfroot_paths.inc.in" "${DF_GEN_DIR}/dfroot_paths.inc"
 message(STATUS "dfroot: manager package = ${DF_MANAGER_PACKAGE}")
 
 set(CMAKE_ASM_FLAGS "${CMAKE_ASM_FLAGS} -I${JNI_DIR} -I${DF_GEN_DIR}")
-set(CMAKE_C_FLAGS   "${CMAKE_C_FLAGS} ${C_FLAGS} -I${JNI_DIR} -I${DF_GEN_DIR} -Wall -Wextra -fno-stack-protector -fomit-frame-pointer")
+# The manager's shared flags force -std=c2x for its own C sources. exp.c carries
+# two file-scope asm(".incbin ...") statements - a GNU extension - and under C23
+# clang treats the bare `asm` keyword as an identifier, so those two blobs fail
+# to assemble with "expected parameter declarator". Appending gnu11 here wins
+# over the inherited flag because it comes later on the command line, and it
+# keeps exp.c byte-identical to DirtyFrag 1.15.
+set(CMAKE_C_FLAGS   "${CMAKE_C_FLAGS} ${C_FLAGS} -I${JNI_DIR} -I${DF_GEN_DIR} -Wall -Wextra -fno-stack-protector -fomit-frame-pointer -std=gnu11")
 
 set(SPLICEHELPER "${JNI_DIR}/splicehelper")
 add_custom_command(
@@ -60,6 +66,7 @@ set(KO_FILES
 # executable (app data dir is not).
 add_executable(dfroot exp.c libcxx.S elf_parser.c)
 add_dependencies(dfroot splicehelper_bin)
+target_compile_options(dfroot PRIVATE -std=gnu11)
 set_target_properties(dfroot PROPERTIES
     PREFIX "lib"
     SUFFIX ".so"
@@ -72,6 +79,7 @@ target_link_libraries(dfroot log)
 target_link_options(dfroot PRIVATE -Wl,-z,max-page-size=16384)
 
 add_executable(bootstrap bootstrap.c)
+target_compile_options(bootstrap PRIVATE -std=gnu11)
 set_target_properties(bootstrap PROPERTIES
     PREFIX "lib"
     SUFFIX ".so"

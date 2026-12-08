@@ -186,6 +186,16 @@ def check_cmake() -> None:
     elif first_target >= 0 and cfg > first_target:
         bad("configure_file runs after the first target is declared")
 
+    # The manager's shared flags force -std=c2x, and exp.c's file-scope asm
+    # blocks only compile as a GNU extension. Build 22 failed on exactly this.
+    cflags = [l for l in text.splitlines() if l.startswith("set(CMAKE_C_FLAGS")]
+    if not cflags or "-std=gnu11" not in cflags[0]:
+        bad("jni/CMakeLists.txt does not force -std=gnu11; exp.c's asm blocks will not assemble under c2x")
+    elif text.count("target_compile_options") < 2:
+        bad("the target-level -std=gnu11 override is missing; CMAKE_C_FLAGS alone may be reordered by AGP")
+    else:
+        ok("exp.c is compiled as gnu11, overriding the inherited -std=c2x")
+
     # Every prebuilt module has to reach the binary; a short list is a link that
     # succeeds while the payload loads at runtime with a missing incbin.
     listed = set(re.findall(r"dfroot-[A-Za-z0-9.\-]+\.ko", text))
