@@ -7,13 +7,10 @@ enum class UiMode(val value: String) {
     Material("material");
 
     companion object {
-        /**
-         * This build ships a single Material UI tree. The miuix widgets are still
-         * compiled in, but nothing selects them any more, which is what keeps the
-         * two trees from drifting apart after the DirtyFrag port.
-         */
-        @Suppress("UNUSED_PARAMETER")
-        fun fromValue(value: String): UiMode = Material
+        fun fromValue(value: String): UiMode = when (value) {
+            Material.value -> Material
+            else -> Miuix
+        }
 
         val DEFAULT_VALUE = Material.value
     }
