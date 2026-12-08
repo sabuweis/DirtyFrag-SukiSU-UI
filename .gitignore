@@ -1,0 +1,21 @@
+.idea
+AGENTS.md
+.DS_Store
+/target
+.cargo/config.toml
+__pycache__
+/dist
+/repack-config.json
+/userspace/ksud/.lkm_image_bootstrap.o
+/.cursor
+/.claude
+/.workbuddy
+/.zcode
+/target-android-check
+/.cache
+
+# Build-time signing material. Never committed: CI restores it from the
+# KEYSTORE secret or from the action cache.
+/manager/key.jks
+/manager/*.jks
+/manager/key.jks.b64

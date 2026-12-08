@@ -1,0 +1,192 @@
+name: Build APK
+
+# Single workflow for this tree.
+#
+# The SukiSU workflows that shipped here drove self-hosted runners (`runs-on:
+# android`, `base`, `rust`) through /ci/tools and .github/scripts/ci, and they
+# built ksud, ksuinit, the DDK kernel modules and the userspace packages - none
+# of which this build needs. They are kept as *.yml.disabled so the history
+# stays readable; this file is the only one that runs.
+#
+# What is built: the manager APK alone. The DirtyFrag payload (jni/exp.c,
+# libcxx.S, splicehelper.c, bootstrap.c) and the eight prebuilt dfroot-*.ko
+# modules are compiled into it by CMake, exactly as DirtyFrag 1.15 ships them.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: DirtyFrag manager APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # manager/build.gradle.kts shells out to `git rev-list --count HEAD` and
+          # `git describe --tags` while configuring. A shallow clone without tags
+          # yields a version code of 1 and a version name of "dev".
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Verify payload tree
+        run: |
+          set -eux
+          KO=manager/app/src/main/jni/ko
+          # exp.c hard-codes the .incbin paths; a missing module turns the CMake
+          # configure step into a wall of "Could not find incbin file" errors.
+          n=$(ls "$KO"/dfroot-*.ko | wc -l)
+          echo "modules: $n"
+          [ "$n" -eq 8 ] || { echo "::error::expected 8 dfroot modules, found $n"; exit 1; }
+          for f in exp.c libcxx.S splicehelper.c bootstrap.c elf_parser.c aes256.h include.inc; do
+            [ -f "manager/app/src/main/jni/$f" ] || { echo "::error::missing jni/$f"; exit 1; }
+          done
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # android-actions/setup-android is deliberately not used: its default
+      # package list starts with the retired `tools` package and it exits 1
+      # before any of the following steps run. The runner image already has
+      # sdkmanager, so it is called directly.
+      - name: Install Android SDK packages
+        run: |
+          set -eux
+          export ANDROID_HOME=/usr/local/lib/android/sdk
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+
+          SM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SM" ]; then
+            SM="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -1)"
+          fi
+          echo "using sdkmanager: $SM"
+          "$SM" --version || true
+
+          yes | "$SM" --licenses > /dev/null 2>&1 || true
+
+          echo '--- available platform / build-tools / ndk ---'
+          "$SM" --list 2>/dev/null \
+            | grep -E 'platforms;android-3[6-9]|build-tools;3[6-9]\.|ndk;29\.' \
+            | head -30 || true
+
+          # Android 37 uses the minor-level SDK naming: the platform package is
+          # "android-37.0", not "android-37". manager/build.gradle.kts pins the
+          # same thing through compileSdk { release(37) { minorApiLevel = 0 } }.
+          "$SM" --install \
+            "platforms;android-37.0" \
+            "build-tools;37.0.0" \
+            "ndk;29.0.14206865"
+
+      # The keystore decides whether an APK can be installed over the previous
+      # one. It is never committed: KEYSTORE (base64) wins when present, and
+      # otherwise a throwaway key is generated once and kept in the cache so
+      # builds stay mutually upgradeable.
+      - name: Restore keystore cache
+        id: keystore-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: manager/key.jks
+          key: coresu-keystore-v1
+
+      - name: Prepare signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -eux
+          if [ -n "${KEYSTORE_B64}" ]; then
+            echo "signing: KEYSTORE secret"
+            echo "$KEYSTORE_B64" | base64 -d > manager/key.jks
+            KS_PASS="${KEYSTORE_PASSWORD}"
+            KS_ALIAS="${KEY_ALIAS}"
+            KS_KEY_PASS="${KEY_PASSWORD}"
+          else
+            echo "signing: repository keystore (generated once, kept in the action cache)"
+            if [ ! -f manager/key.jks ]; then
+              # Assuming a key was never the same as assuming a working
+              # keystore: a fresh key per run would make every APK a different
+              # signer, so an update install fails.
+              keytool -genkeypair -v \
+                -keystore manager/key.jks \
+                -storetype PKCS12 \
+                -storepass coresu-keystore -keypass coresu-keystore \
+                -alias coresu -keyalg RSA -keysize 2048 -validity 10000 \
+                -dname "CN=CoreSU, OU=DF, O=DF, L=NA, ST=NA, C=CN"
+            fi
+            KS_PASS=coresu-keystore
+            KS_ALIAS=coresu
+            KS_KEY_PASS=coresu-keystore
+            # Printed into the summary so the operator can promote it to a
+            # repository secret and pin the signature properly.
+            echo "### Keystore (base64) - store as secret KEYSTORE" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            base64 -w0 manager/key.jks >> "$GITHUB_STEP_SUMMARY"
+            echo >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+          # apksign reads exactly these four properties.
+          {
+            echo "KEYSTORE_FILE=key.jks"
+            echo "KEYSTORE_PASSWORD=$KS_PASS"
+            echo "KEY_ALIAS=$KS_ALIAS"
+            echo "KEY_PASSWORD=$KS_KEY_PASS"
+          } >> manager/gradle.properties
+          ls -l manager/key.jks
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build release APK
+        working-directory: manager
+        run: |
+          set -eux
+          # Files committed from an Android /storage path land in git as 100644,
+          # so the wrapper arrives non-executable (exit 126).
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease --stacktrace
+
+      - name: Save keystore cache
+        if: always() && steps.keystore-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: manager/key.jks
+          key: coresu-keystore-v1
+
+      - name: Show output
+        if: always()
+        run: |
+          find manager/app/build/outputs -name '*.apk' -exec ls -lh {} \; || true
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: DirtyFrag-manager-apk
+          path: manager/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+
+      - name: Upload build reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-reports
+          path: |
+            manager/app/build/reports/
+            manager/build/reports/
+          if-no-files-found: ignore
