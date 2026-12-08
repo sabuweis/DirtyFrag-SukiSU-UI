@@ -193,4 +193,10 @@ data class HomeActions(
     val onOpenVersionSpoof: () -> Unit = {},
     val onOpenAi: () -> Unit = {},
     val onOpenThemeStore: () -> Unit = {},
+    /**
+     * Opens the SU manager picked in Settings. DirtyFrag loads its own kernel
+     * module and never creates a KernelSU environment, so once it has root the
+     * card has nothing left to install: tapping it belongs to the manager.
+     */
+    val onOpenManagerClick: () -> Unit = {},
 )

@@ -428,18 +428,26 @@ private fun StatusCard(
     state: HomeUiState,
     actions: HomeActions,
 ) {
+    // Same two independent ways to be rooted as the Material tree: the payload
+    // produces a working SU environment without ksuVersion ever becoming
+    // non-null, so the card must read /dev/df as well or a rooted device keeps
+    // showing "not installed".
+    val ksuActive = state.ksuVersion != null
+    val dirtyFragActive = state.isDirtyFragRooted
+    val active = ksuActive || dirtyFragActive
     val onClick = {
-        if (!state.isLateLoadMode) {
-            actions.onInstallClick()
+        when {
+            dirtyFragActive && !ksuActive -> actions.onOpenManagerClick()
+            !state.isLateLoadMode -> actions.onInstallClick()
         }
     }
     when {
-        state.ksuVersion != null && state.homeLayout == HomeLayout.IMMERSIVE -> ImmersiveStatusCardMiuix(
+        active && state.homeLayout == HomeLayout.IMMERSIVE -> ImmersiveStatusCardMiuix(
             state = state,
             onClick = onClick,
         )
 
-        state.ksuVersion != null -> ActiveStatusCard(state = state, onClick = onClick)
+        active -> ActiveStatusCard(state = state, onClick = onClick)
         else -> InactiveStatusCard(
             state = state,
             actions = actions,
@@ -597,16 +605,24 @@ private fun ActiveStatusCard(
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (!(hasCardImage && state.hideHomeCardStatusText)) {
+                        // No KernelSU UAPI version exists after a DirtyFrag run;
+                        // name the payload and the running kernel instead of
+                        // printing "null-null".
+                        val versionText = if (state.ksuVersion != null) {
+                            stringResource(
+                                R.string.home_working_version,
+                                "${state.ksuVersion}-${state.kernelUAPIVersion}"
+                            )
+                        } else {
+                            "DirtyFrag · " + (System.getProperty("os.version") ?: "?")
+                        }
                         Text(
                             text = customText(CustomTextKey.HOME_STATUS_WORKING),
                             fontSize = 36.sp,
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = stringResource(
-                                R.string.home_working_version,
-                                "${state.ksuVersion}-${state.kernelUAPIVersion}"
-                            ),
+                            text = versionText,
                             fontSize = 14.sp,
                             fontFamily = FontFamily.Monospace,
                             color = colorScheme.onSurfaceVariantSummary,

@@ -138,6 +138,9 @@ fun HomePager(
     // only reaches this point on the next start of the screen.
     LaunchedEffect(controllerPhase) {
         if (controllerPhase != DirtyFragController.Phase.Idle) logDialogVisible = true
+        // The card's rooted state is /dev/df, which only appears once the payload
+        // has run; rebuilding the state is what flips "not installed" to working.
+        if (controllerPhase == DirtyFragController.Phase.Success) viewModel.refresh()
     }
 
     // The card keeps exactly one button and it pulls the trigger. Everything the
@@ -158,6 +161,24 @@ fun HomePager(
         }
     }
 
+    // Once the payload has root there is nothing left to install: the card
+    // opens the SU manager chosen in Settings, which is where SU gets granted.
+    val openSuManager: () -> Unit = {
+        val manager = SuManagerScanner.restore(context)
+        val launch = manager?.packageName?.let(context.packageManager::getLaunchIntentForPackage)
+        if (launch == null) {
+            Toast.makeText(
+                context,
+                "找不到已选的 SU 管理器，请重新选择",
+                Toast.LENGTH_LONG,
+            ).show()
+            mainPagerState.animateToPage(BottomBarDestination.Setting.ordinal)
+        } else {
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(launch)
+        }
+    }
+
     val actions = HomeActions(
         onInstallClick = triggerExploit,
         // The Superuser, Module and Kpm destinations were removed with the port,
@@ -174,6 +195,7 @@ fun HomePager(
         onOpenAi = {},
         onOpenThemeStore = {},
         onJailbreakClick = {},
+        onOpenManagerClick = openSuManager,
     )
 
     when (LocalUiMode.current) {

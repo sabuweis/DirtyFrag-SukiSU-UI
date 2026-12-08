@@ -86,7 +86,13 @@ fun ImmersiveStatusCardMiuix(
         else -> customText(CustomTextKey.HOME_STATUS_WORKING)
     }
     val mode = state.workingModeLabel
-    val version = "${state.ksuVersion}-${state.kernelUAPIVersion}"
+    // A DirtyFrag root has no KernelSU UAPI pair to print; show the payload
+    // and the running kernel instead of the literal "null-null".
+    val version = if (state.ksuVersion != null) {
+        "${state.ksuVersion}-${state.kernelUAPIVersion}"
+    } else {
+        "DirtyFrag · " + (System.getProperty("os.version") ?: "?")
+    }
     val meta = if (mode.isBlank()) version else "$mode · $version"
     val clickEnabled = !state.isLateLoadMode
     val bannerShape = RoundedCornerShape(HomeStatusStyle.BannerCorner)

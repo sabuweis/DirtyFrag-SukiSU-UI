@@ -361,15 +361,22 @@ private fun StatusCard(
     state: HomeUiState,
     actions: HomeActions,
 ) {
+    // Two independent ways to be rooted: a KernelSU kernel (ksuVersion) or the
+    // DirtyFrag payload. The payload loads dfroot.ko without ever creating a
+    // KernelSU environment, so ksuVersion stays null even though SU works --
+    // keying off ksuVersion alone leaves a rooted device stuck on "not installed".
     val ksuActive = state.ksuVersion != null
+    val dirtyFragActive = state.isDirtyFragRooted
+    val active = ksuActive || dirtyFragActive
     val onClick = {
-        if (!state.isLateLoadMode) {
-            actions.onInstallClick()
+        when {
+            dirtyFragActive && !ksuActive -> actions.onOpenManagerClick()
+            !state.isLateLoadMode -> actions.onInstallClick()
         }
     }
-    if (ksuActive && state.homeLayout == HomeLayout.IMMERSIVE) {
+    if (active && state.homeLayout == HomeLayout.IMMERSIVE) {
         ImmersiveStatusCardMaterial(state = state, onClick = onClick)
-    } else if (ksuActive) {
+    } else if (active) {
         ActiveStatusCard(state = state, onClick = onClick)
     } else {
         InactiveStatusCard(
@@ -498,13 +505,24 @@ private fun ActiveStatusCard(
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (!(hasCardImage && state.hideHomeCardStatusText)) {
+                        // A DirtyFrag root has no KernelSU UAPI version to pair
+                        // up, so name the payload and report the running kernel
+                        // instead of printing "null-null".
+                        val versionText = if (state.ksuVersion != null) {
+                            stringResource(
+                                R.string.home_working_version,
+                                "${state.ksuVersion}-${state.kernelUAPIVersion}",
+                            )
+                        } else {
+                            "DirtyFrag · " + (System.getProperty("os.version") ?: "?")
+                        }
                         Text(
                             text = customText(CustomTextKey.HOME_STATUS_WORKING),
                             style = MaterialTheme.typography.displaySmall,
                             fontWeight = FontWeight.Black,
                         )
                         Text(
-                            text = stringResource(R.string.home_working_version, "${state.ksuVersion}-${state.kernelUAPIVersion}"),
+                            text = versionText,
                             style = MaterialTheme.typography.bodyMedium,
                             fontFamily = FontFamily.Monospace,
                         )
