@@ -16,6 +16,11 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      manager_package:
+        description: 'applicationId to build for (blank = com.li.CoreSU)'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -155,12 +160,19 @@ jobs:
 
       - name: Build release APK
         working-directory: manager
+        env:
+          # The payload bakes its absolute paths from the applicationId, so a
+          # renamed package has to be built through this input. Repackaging an
+          # APK afterwards leaves the shellcode pointing at a directory the app
+          # cannot write, and the run stalls right after the LKM stage.
+          MANAGER_PACKAGE: ${{ inputs.manager_package }}
         run: |
           set -eux
           # Files committed from an Android /storage path land in git as 100644,
           # so the wrapper arrives non-executable (exit 126).
           chmod +x gradlew
-          ./gradlew :app:assembleRelease --stacktrace
+          ./gradlew :app:assembleRelease --stacktrace \
+            ${MANAGER_PACKAGE:+-PKSU_PACKAGE_NAME=$MANAGER_PACKAGE}
 
       - name: Save keystore cache
         if: always() && steps.keystore-cache.outputs.cache-hit != 'true'
