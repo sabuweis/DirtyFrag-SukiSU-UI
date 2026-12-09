@@ -152,7 +152,7 @@ fun HomePager(
             SuManagerScanner.restore(context) == null -> {
                 Toast.makeText(
                     context,
-                    "先在设置里选择带 libksud.so 的 SU 管理器",
+                    "先在设置里选择与当前内核路线匹配的 SU 管理器",
                     Toast.LENGTH_LONG,
                 ).show()
                 mainPagerState.animateToPage(BottomBarDestination.Setting.ordinal)
