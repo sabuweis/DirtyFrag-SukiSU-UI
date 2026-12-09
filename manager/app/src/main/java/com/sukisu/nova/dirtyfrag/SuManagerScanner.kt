@@ -6,35 +6,24 @@ import android.content.pm.PackageManager
 import java.io.File
 
 /**
- * Which kernel branch a candidate manager drives.
+ * Which kernel branch a manager drives.
  *
- * This is not cosmetic. Both branches expose the same `libksud.so` and both
- * late-load successfully, so they look interchangeable right up until `su` is
- * requested and nothing happens. The difference is how the kernel module learns
- * where SELinux's `inode_security_struct` lives:
+ * Purely informational. Both branches expose the same `libksud.so` and both
+ * late-load cleanly, so nothing here is used to hide or disable a manager: the
+ * picker sorts and labels, and [SuManagerScanner.restore] picks the best
+ * candidate on its own. The distinction is recorded because when an exploit run
+ * does fail, "which branch was this manager from" is the first thing worth
+ * knowing.
  *
- *  - [KERNELSU] resolves it through exported symbols (`selinux_inode()`).
- *  - [SUKISU_NOVA] introspects the kernel `.BTF` section (`bpf_get_btf_vmlinux`)
- *    and gives up entirely when that section is absent.
- *
- * Picking across branches therefore fails silently, which is why the picker is
- * filtered by the switch in Settings instead of listing one flat priority order.
+ *  - [KERNELSU] resolves SELinux's `inode_security_struct` through exported
+ *    symbols, so it works on essentially any kernel.
+ *  - [SUKISU_NOVA] introspects the kernel `.BTF` section instead and gives up
+ *    entirely when that section is absent, which is a property of the kernel,
+ *    not of DirtyFrag.
  */
-enum class KernelRoute {
-    KERNELSU,
-    SUKISU_NOVA;
-
-    val title: String
-        get() = when (this) {
-            KERNELSU -> "KernelSU"
-            SUKISU_NOVA -> "SukiSU Nova"
-        }
-
-    val other: KernelRoute
-        get() = when (this) {
-            KERNELSU -> SUKISU_NOVA
-            SUKISU_NOVA -> KERNELSU
-        }
+enum class KernelRoute(val title: String) {
+    KERNELSU("KernelSU"),
+    SUKISU_NOVA("SukiSU Nova"),
 }
 
 /**
@@ -45,6 +34,10 @@ enum class KernelRoute {
  * that already carry `libksud.so`, every user-installed app is returned and
  * flagged with [Candidate.hasKsud], so the picker can show a manager that is
  * installed but incompatible instead of hiding it as if it were absent.
+ *
+ * Selection is automatic wherever it can be: [restore] keeps a stored choice
+ * that still works, otherwise it adopts the best usable candidate itself. The
+ * user only sees a picker when they deliberately open it.
  */
 object SuManagerScanner {
 
@@ -55,13 +48,14 @@ object SuManagerScanner {
      * Managers whose kernel module resolves SELinux internals through symbols.
      *
      * [com.kowx712.supermanager] is a manager front-end for upstream KernelSU and
-     * [me.peile.coresu] is a KernelSU fork, so both ride this route.
+     * [me.peile.coresu] / [me.li.coresu] are KernelSU forks, so they ride here.
      */
     val KERNELSU_FAMILY = listOf(
         "me.weishu.kernelsu.pr",
         "me.weishu.kernelsu",
         "com.kowx712.supermanager",
         "me.peile.coresu",
+        "me.li.coresu",
     )
 
     /**
@@ -69,7 +63,7 @@ object SuManagerScanner {
      *
      * Everything here descends from SukiSU: Ultra, Nova, ReSukiSU and BakaSU.
      * `com.sukisu.nova` is the package name upstream actually builds (see
-     * `kernel/Kbuild`), and it was missing from the old priority list.
+     * `kernel/Kbuild`), and it was missing from the old priority list entirely.
      */
     val SUKISU_NOVA_FAMILY = listOf(
         "com.sukisu.nova.pr",
@@ -80,12 +74,7 @@ object SuManagerScanner {
         "org.bakasu.bakasu",
     )
 
-    /**
-     * Every manager we can name, both routes.
-     *
-     * Kept as a single list because it is only used to flag a candidate as
-     * "known"; which route it belongs to is answered by [routeOf].
-     */
+    /** Every manager we can name, both routes. */
     val BUILTIN = KERNELSU_FAMILY + SUKISU_NOVA_FAMILY
 
     private const val DAEMON_LIB = "libksud.so"
@@ -97,10 +86,7 @@ object SuManagerScanner {
         val builtin: Boolean,
         /** null when the package is not a manager we recognise. */
         val route: KernelRoute?,
-    ) {
-        /** A recognised manager of the wrong route can never grant SU. */
-        fun isWrongRoute(active: KernelRoute): Boolean = route != null && route != active
-    }
+    )
 
     /** Route a package belongs to, or null for anything unrecognised. */
     fun routeOf(packageName: String): KernelRoute? = when (packageName) {
@@ -115,27 +101,15 @@ object SuManagerScanner {
             File(dir, DAEMON_LIB).takeIf(File::isFile)
         }
 
-    /** Route currently selected by the Settings switch. */
-    fun activeRoute(context: Context): KernelRoute =
-        if (DirtyFragSettings.isCompatSukiSuNova(context)) {
-            KernelRoute.SUKISU_NOVA
-        } else {
-            KernelRoute.KERNELSU
-        }
-
     /**
-     * All user-installed apps, best match for [route] first.
+     * All user-installed apps, usable and known ones first.
      *
      * Relies on `QUERY_ALL_PACKAGES`; if that permission is ever dropped the
-     * result degrades to an empty list, so the picker must handle "no
-     * candidates" as a normal state rather than an error.
+     * result degrades to an empty list, so callers must treat "no candidates" as
+     * a normal state rather than an error.
      */
     @Suppress("DEPRECATION")
-    fun scan(
-        pm: PackageManager,
-        selfPackage: String,
-        route: KernelRoute = KernelRoute.KERNELSU,
-    ): List<Candidate> =
+    fun scan(pm: PackageManager, selfPackage: String): List<Candidate> =
         pm.getInstalledPackages(0)
             .asSequence()
             .mapNotNull { pi -> pi.applicationInfo?.let { pi to it } }
@@ -150,42 +124,35 @@ object SuManagerScanner {
                     route = routeOf(pi.packageName),
                 )
             }
-            .sortedWith(sortComparator(route))
+            .sortedWith(sortComparator())
             .toList()
 
     /**
      * Pure sort, extracted so it stays testable without a real PackageManager.
      *
-     * Ordering is a [tier] bucket first so the active route always wins, then by
-     * label. Nothing is ever dropped: a manager of the other route stays listed
-     * at the bottom, because vanishing rows make an installed app look missing
-     * and the user cannot tell "wrong branch" from "not installed".
+     * A manager of a known branch that ships the daemon wins, then anything else
+     * with the daemon, then the KernelSU route, then label.
+     *
+     * Route only *orders* rows, never removes them: a manager that is installed
+     * but unusable must stay visible and explained, because hiding it makes a
+     * present app look absent. KernelSU sorts ahead of SukiSU Nova because its
+     * symbol resolution has no kernel-side prerequisite, whereas the Nova route
+     * aborts when the kernel has no `.BTF` - so with no other information, the
+     * former is the one more likely to actually grant SU.
      */
-    fun sortComparator(route: KernelRoute = KernelRoute.KERNELSU) =
-        compareBy<Candidate> { tier(it, route) }.thenBy { it.label.lowercase() }
-
-    private fun tier(c: Candidate, route: KernelRoute): Int = when {
-        // 0-1: active route, usable.
-        c.route == route && c.builtin && c.hasKsud -> 0
-        c.route == route && c.hasKsud -> 1
-        // 2: unrecognised but carries the daemon - still worth offering.
-        c.route == null && c.hasKsud -> 2
-        // 3: wrong branch. Present, disabled, explained.
-        c.hasKsud && c.isWrongRoute(route) -> 3
-        // 4-6: no daemon at all, ordered by how close it is to being usable.
-        c.route == route -> 4
-        c.route == null -> 5
-        else -> 6
-    }
+    fun sortComparator() = compareByDescending<Candidate> { it.builtin && it.hasKsud }
+        .thenByDescending { it.hasKsud }
+        .thenBy { it.route == KernelRoute.SUKISU_NOVA }
+        .thenBy { it.label.lowercase() }
 
     fun scan(context: Context): List<Candidate> =
-        scan(context.packageManager, context.packageName, activeRoute(context))
+        scan(context.packageManager, context.packageName)
 
-    /** First candidate that can actually drive `ksud late-load` on the active route. */
-    fun firstUsable(context: Context): Candidate? {
-        val route = activeRoute(context)
-        return scan(context).firstOrNull { it.hasKsud && !it.isWrongRoute(route) }
-    }
+    /** Candidates that can actually drive `ksud late-load`, best first. */
+    fun usable(context: Context): List<Candidate> = scan(context).filter { it.hasKsud }
+
+    /** The candidate DirtyFrag would adopt with no user interaction. */
+    fun firstUsable(context: Context): Candidate? = usable(context).firstOrNull()
 
     private fun deContext(context: Context): Context =
         context.applicationContext.createDeviceProtectedStorageContext()
@@ -209,35 +176,38 @@ object SuManagerScanner {
     }
 
     /**
-     * Restores the stored choice only if that app is still installed, still user
-     * installed, still ships `libksud.so`, and still sits on the active route;
-     * otherwise the stale key is dropped so the picker can ask again.
+     * Resolves the manager to run with, adopting one when that is unambiguous.
      *
-     * The route check is the important one: `bootstrap.c` feeds this package name
-     * straight into `ksud late-load --package-name`, so a route mismatch here
-     * would run the exploit against a manager that cannot answer its supercalls.
+     * Order of preference:
+     *  1. the stored choice, if that app is still installed and still ships
+     *     `libksud.so` - a deliberate user pick is never second-guessed;
+     *  2. otherwise the best usable candidate, written back so `bootstrap.c`
+     *     sees the same answer without the user opening Settings at all.
+     *
+     * A stored key is dropped as soon as its app loses the daemon or disappears,
+     * so the payload can never be pointed at something that cannot answer.
      */
     fun restore(context: Context): Candidate? {
-        val stored = saved(context) ?: return null
-        val route = activeRoute(context)
-        val match = scan(context).firstOrNull { it.packageName == stored && it.hasKsud }
-        if (match == null || match.isWrongRoute(route)) {
+        val usable = usable(context)
+        if (usable.isEmpty()) {
             save(context, null)
             return null
         }
-        return match
+        saved(context)?.let { stored ->
+            usable.firstOrNull { it.packageName == stored }?.let { return it }
+        }
+        val adopted = usable.first()
+        save(context, adopted.packageName)
+        return adopted
     }
 
-    /** Label for the settings row subtitle. */
+    /** Label for the settings row subtitle, including the detected branch. */
     fun displayName(context: Context, packageName: String?): String {
         if (packageName == null) return "未选择"
-        val route = activeRoute(context)
         val candidate = scan(context).firstOrNull { it.packageName == packageName }
         if (candidate == null) return "$packageName（已卸载）"
         if (!candidate.hasKsud) return "${candidate.label}（缺少 libksud.so）"
-        if (candidate.isWrongRoute(route)) {
-            return "${candidate.label}（${candidate.route?.title} 路线，与当前模式不符）"
-        }
-        return "${candidate.label}  ($packageName)"
+        val route = candidate.route?.title ?: return "${candidate.label}  ($packageName)"
+        return "${candidate.label}  ($packageName) · $route 路线"
     }
 }

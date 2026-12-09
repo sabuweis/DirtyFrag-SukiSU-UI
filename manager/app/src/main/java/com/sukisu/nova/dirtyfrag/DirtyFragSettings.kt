@@ -36,27 +36,12 @@ object DirtyFragSettings {
     const val DISABLE_MODULES = "disable_modules"
     const val ADVANCED_LOG = "advanced_log"
 
-    /**
-     * Which kernel route the manager picker targets.
-     *
-     * `false` = KernelSU and its forks, which resolve SELinux internals through
-     * exported symbols. `true` = SukiSU Nova and its forks, which introspect the
-     * kernel `.BTF` section instead. The two routes are not interchangeable: a
-     * manager from the other branch late-loads successfully and still cannot
-     * grant SU, which reads as "the exploit did nothing".
-     *
-     * Deliberately *not* consumed by `bootstrap.c` - it only changes which
-     * managers the picker presents as usable.
-     */
-    const val COMPAT_SUKISU_NOVA = "compat_sukisu_nova"
-
     data class Snapshot(
         val autoSoftReboot: Boolean,
         val modulesEnabled: Boolean,
         val advancedLog: Boolean,
         val autorunEnabled: Boolean,
         val suManager: String?,
-        val compatSukiSuNova: Boolean,
     )
 
     private fun deContext(context: Context): Context =
@@ -76,7 +61,6 @@ object DirtyFragSettings {
             advancedLog = sp.getBoolean(ADVANCED_LOG, true),
             autorunEnabled = isAutorunEnabled(context),
             suManager = sp.getString(SU_MANAGER, null),
-            compatSukiSuNova = sp.getBoolean(COMPAT_SUKISU_NOVA, false),
         )
     }
 
@@ -94,13 +78,6 @@ object DirtyFragSettings {
         prefs(context).edit().putBoolean(ADVANCED_LOG, enabled).apply()
     }
 
-    /** Whether the picker targets the SukiSU Nova kernel route. */
-    fun isCompatSukiSuNova(context: Context): Boolean =
-        prefs(context).getBoolean(COMPAT_SUKISU_NOVA, false)
-
-    fun setCompatSukiSuNova(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean(COMPAT_SUKISU_NOVA, enabled).apply()
-    }
 
     // ---- KernelSU modules ---------------------------------------------------
 

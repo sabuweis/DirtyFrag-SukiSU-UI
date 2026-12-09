@@ -149,10 +149,12 @@ fun HomePager(
     val triggerExploit: () -> Unit = {
         when {
             DirtyFragController.isRunning() -> logDialogVisible = true
+            // restore() adopts a manager on its own whenever one can drive
+            // ksud, so reaching null here means there is nothing to adopt.
             SuManagerScanner.restore(context) == null -> {
                 Toast.makeText(
                     context,
-                    "先在设置里选择与当前内核路线匹配的 SU 管理器",
+                    "没有可用的 SU 管理器，请先安装带 libksud.so 的 KernelSU 或 SukiSU Nova 系管理器",
                     Toast.LENGTH_LONG,
                 ).show()
                 mainPagerState.animateToPage(BottomBarDestination.Setting.ordinal)

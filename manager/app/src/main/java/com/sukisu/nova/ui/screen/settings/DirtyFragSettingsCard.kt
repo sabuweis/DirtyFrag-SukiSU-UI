@@ -3,7 +3,6 @@ package com.sukisu.nova.ui.screen.settings
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.widget.Toast
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -20,7 +19,6 @@ import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.RestartAlt
-import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -41,7 +39,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sukisu.nova.dirtyfrag.DirtyFragController
 import com.sukisu.nova.dirtyfrag.DirtyFragSettings
-import com.sukisu.nova.dirtyfrag.KernelRoute
 import com.sukisu.nova.dirtyfrag.SuManagerScanner
 import com.sukisu.nova.ui.component.material.IconTile
 import com.sukisu.nova.ui.component.material.SegmentedColumn
@@ -81,32 +78,7 @@ fun DirtyFragSettingsSection(
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 13.dp),
             content = listOf(
                 {
-                    // Sits above the picker on purpose: it decides which route
-                    // the picker is allowed to present as usable.
-                    SegmentedSwitchItem(
-                        icon = Icons.Filled.Shield,
-                        title = "兼容 SukiSU Nova",
-                        summary = "关闭时按 KernelSU 符号解析路线检测管理器；开启后按 SukiSU Nova 内核自省（BTF）路线检测。两条路线不通用，选错会导致提权无效。",
-                        checked = snapshot.compatSukiSuNova,
-                        onCheckedChange = { enabled ->
-                            DirtyFragSettings.setCompatSukiSuNova(context, enabled)
-                            // A manager stored under the old route can no longer
-                            // grant SU; say so instead of letting the row blank out.
-                            if (SuManagerScanner.saved(context) != null &&
-                                SuManagerScanner.restore(context) == null
-                            ) {
-                                Toast.makeText(
-                                    context,
-                                    "已清除与当前路线不兼容的 SU 管理器，请重新选择",
-                                    Toast.LENGTH_LONG,
-                                ).show()
-                            }
-                            refreshKey++
-                        },
-                    )
-                },
-                {
-                    val label = remember(snapshot.suManager, snapshot.compatSukiSuNova) {
+                    val label = remember(snapshot.suManager) {
                         SuManagerScanner.displayName(context, snapshot.suManager)
                     }
                     SegmentedListItem(
@@ -188,7 +160,6 @@ fun DirtyFragSettingsSection(
     if (showPicker) {
         SuManagerPickerDialog(
             current = snapshot.suManager,
-            route = if (snapshot.compatSukiSuNova) KernelRoute.SUKISU_NOVA else KernelRoute.KERNELSU,
             onPick = { packageName ->
                 SuManagerScanner.save(context, packageName)
                 showPicker = false
@@ -213,43 +184,37 @@ fun DirtyFragSettingsSection(
 @Composable
 private fun SuManagerPickerDialog(
     current: String?,
-    route: KernelRoute,
     onPick: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val candidates = remember(route) {
-        SuManagerScanner.scan(context.packageManager, context.packageName, route)
-    }
+    val candidates = remember { SuManagerScanner.scan(context) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("选择 SU 管理器") },
         text = {
             if (candidates.isEmpty()) {
-                Text("没有找到已安装的管理器。先装一个带 libksud.so 的 ${route.title} 系管理器，再回来选择。")
+                Text("没有找到已安装的管理器。先装一个带 libksud.so 的 KernelSU 或 SukiSU Nova 系管理器，再回来选择。")
             } else {
                 LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
                     items(candidates, key = { it.packageName }) { candidate ->
-                        // Only the active route is offered as usable. The other
-                        // route stays listed and disabled: a manager that is
-                        // installed but belongs to the branch this kernel module
-                        // cannot talk to is exactly the failure the switch exists
-                        // to prevent, so it must be visible and explained.
-                        val usable = candidate.hasKsud && !candidate.isWrongRoute(route)
+                        // Every app carrying the daemon is selectable. The branch
+                        // a manager comes from decides which kernel module it will
+                        // load, but DirtyFrag cannot verify that the module will
+                        // work on this kernel - and refusing a row the user can
+                        // see installed is worse than letting them try it.
                         val suffix = when {
-                            // Wrong-route wins over "current": a leftover pick from
-                            // the other branch must never read as valid.
-                            candidate.isWrongRoute(route) ->
-                                "${candidate.route?.title} 路线 · 与当前模式不兼容"
-                            candidate.packageName == current -> "当前"
-                            candidate.hasKsud -> "可用"
+                            candidate.packageName == current ->
+                                "当前" + (candidate.route?.let { " · ${it.title} 路线" } ?: "")
+                            candidate.hasKsud ->
+                                candidate.route?.let { "可用 · ${it.title} 路线" } ?: "可用"
                             candidate.route == null -> "缺少 libksud.so · 路线未识别"
-                            else -> "缺少 libksud.so"
+                            else -> "缺少 libksud.so · ${candidate.route?.title} 路线"
                         }
                         SegmentedListItem(
                             onClick = { onPick(candidate.packageName) },
-                            enabled = usable,
+                            enabled = candidate.hasKsud,
                             headlineContent = { Text(candidate.label) },
                             supportingContent = { Text("${candidate.packageName} · $suffix") },
                             leadingContent = { IconTile(Icons.Filled.AdminPanelSettings, candidate.label) },
